@@ -8,7 +8,7 @@ import (
 )
 
 func init() {
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
+	kernel32 := syscall.NewLazyDLL("kernel32.dll") //win api
 	getConsoleMode := kernel32.NewProc("GetConsoleMode")
 	setConsoleMode := kernel32.NewProc("SetConsoleMode")
 

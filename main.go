@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strings"
 	"time"
 )
 
@@ -15,16 +16,33 @@ func main() {
 		os.Exit(1)
 	}
 
-	url := os.Args[1]
+	var outputName string
+	var outputDir string
+	var url string
 
-	err := download(url)
+	for _, arg := range os.Args[1:] { // checking for flags
+		if strings.HasPrefix(arg, "-O=") {
+			outputName = strings.TrimPrefix(arg, "-O=")
+		} else if strings.HasPrefix(arg, "-P=") {
+			outputDir = strings.TrimPrefix(arg, "-P=")
+		} else {
+			url = arg
+		}
+	}
+
+	if url == "" {
+		fmt.Println("Usage: wget <url>")
+		os.Exit(1)
+	}
+
+	err := download(url, outputName, outputDir)
 	if err != nil {
 		fmt.Println("Error:", err)
 		os.Exit(1)
 	}
 }
 
-func download(url string) error {
+func download(url string, outputName string, outputDir string) error {
 	fmt.Printf("Started at %s\n", time.Now().Format("2006-01-02 15:04:05"))
 
 	fmt.Print("Sending request, awaiting response.. ")
@@ -42,15 +60,31 @@ func download(url string) error {
 
 	size := resp.ContentLength
 	if size < 0 {
-		fmt.Println("Content size: unknown")
+		fmt.Println("Content size: Unknown")
 	} else {
 		fmt.Printf("Content size: %d [~%.2fMB]\n", size, float64(size)/1e6)
 	}
 
 	filename := path.Base(url)
-	fmt.Printf("Saving file to: ./%s\n", filename)
+	if outputName != "" {
+		filename = outputName
+	}
 
-	file, err := os.Create(filename)
+	savePath := filename
+	if outputDir != "" {
+		dir := outputDir
+		if strings.HasPrefix(dir, "~") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			dir = home + dir[1:]
+		}
+		savePath = strings.TrimRight(dir, "/\\") + "/" + filename
+	}
+	fmt.Printf("Saving file to: %s\n", savePath)
+
+	file, err := os.Create(savePath)
 	if err != nil {
 		return err
 	}
