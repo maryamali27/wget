@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"strings"
 	"time"
@@ -18,6 +19,8 @@ func main() {
 
 	var outputName string
 	var outputDir string
+	var rateLimit string
+	var background bool
 	var url string
 
 	for _, arg := range os.Args[1:] { // checking for flags
@@ -25,6 +28,10 @@ func main() {
 			outputName = strings.TrimPrefix(arg, "-O=")
 		} else if strings.HasPrefix(arg, "-P=") {
 			outputDir = strings.TrimPrefix(arg, "-P=")
+		} else if strings.HasPrefix(arg, "--rate-limit=") {
+			rateLimit = strings.TrimPrefix(arg, "--rate-limit=")
+		} else if arg == "-B" {
+			background = true
 		} else {
 			url = arg
 		}
@@ -35,14 +42,41 @@ func main() {
 		os.Exit(1)
 	}
 
-	err := download(url, outputName, outputDir)
+	if background {
+		// collect all args except -B to pass to the child process
+		args := []string{}
+		for _, arg := range os.Args[1:] {
+			if arg != "-B" {
+				args = append(args, arg)
+			}
+		}
+
+		logFile, err := os.Create("wget-log")
+		if err != nil {
+			fmt.Println("Error creating wget-log:", err)
+			os.Exit(1)
+		}
+
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Stdout = logFile
+		cmd.Stderr = logFile
+		if err := cmd.Start(); err != nil {
+			fmt.Println("Error starting background process:", err)
+			os.Exit(1)
+		}
+
+		fmt.Println(`Output will be written to "wget-log".`)
+		return
+	}
+
+	err := download(url, outputName, outputDir, rateLimit)
 	if err != nil {
 		fmt.Println("Error:", err)
 		os.Exit(1)
 	}
 }
 
-func download(url string, outputName string, outputDir string) error {
+func download(url string, outputName string, outputDir string, rateLimit string) error {
 	fmt.Printf("Started at %s\n", time.Now().Format("2006-01-02 15:04:05"))
 
 	fmt.Print("Sending request, awaiting response.. ")
@@ -95,8 +129,17 @@ func download(url string, outputName string, outputDir string) error {
 		total: size,
 	}
 
+	var reader io.Reader = resp.Body
+	if rateLimit != "" {
+		rate, err := parseRateLimit(rateLimit)
+		if err != nil {
+			return fmt.Errorf("invalid rate limit: %s", rateLimit)
+		}
+		reader = &rateLimitedReader{reader: resp.Body, rateLimit: rate, startTime: time.Now()}
+	}
+
 	stop := pw.StartProgress()
-	_, err = io.Copy(pw, resp.Body)
+	_, err = io.Copy(pw, reader)
 	stop()
 	if err != nil {
 		return err
