@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,6 +23,7 @@ func main() {
 	var outputDir string
 	var rateLimit string
 	var background bool
+	var inputFile string
 	var noProgress bool
 	var url string
 
@@ -34,6 +37,8 @@ func main() {
 			rateLimit = strings.TrimPrefix(arg, "--rate-limit=")
 		case arg == "-B":
 			background = true
+		case strings.HasPrefix(arg, "-i="):
+			inputFile = strings.TrimPrefix(arg, "-i=")
 		case arg == "--no-progress":
 			noProgress = true
 		default:
@@ -65,6 +70,14 @@ func main() {
 		}
 
 		fmt.Println(`Output will be written to "wget-log".`)
+		return
+	}
+
+	if inputFile != "" {
+		if err := downloadFromFile(inputFile); err != nil {
+			fmt.Println("Error:", err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -154,5 +167,90 @@ func download(url, outputName, outputDir, rateLimit string, showProgress bool) e
 
 	fmt.Printf("Downloaded [%s]\n", url)
 	fmt.Printf("finished at %s\n", time.Now().Format("2006-01-02 15:04:05"))
+	return nil
+}
+
+func downloadFromFile(filename string) error {
+	f, err := os.Open(filename)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	var urls []string
+	scanner := bufio.NewScanner(f)
+	first := true
+	for scanner.Scan() {
+		line := scanner.Text()
+		if first {
+			line = strings.TrimPrefix(line, "\xef\xbb\xbf")
+			first = false
+		}
+		line = strings.TrimSpace(line)
+		if line != "" {
+			urls = append(urls, line)
+		}
+	}
+
+	if len(urls) == 0 {
+		return fmt.Errorf("no URLs found in %s", filename)
+	}
+
+	sizes := make([]int64, len(urls))
+	for i, u := range urls {
+		if resp, err := http.Head(u); err == nil {
+			sizes[i] = resp.ContentLength
+			resp.Body.Close()
+		}
+	}
+
+	sizeParts := make([]string, len(sizes))
+	for i, s := range sizes {
+		sizeParts[i] = fmt.Sprintf("%d", s)
+	}
+	fmt.Printf("content size: [%s]\n", strings.Join(sizeParts, ", "))
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+
+	for _, u := range urls {
+		wg.Add(1)
+		go func(rawURL string) {
+			defer wg.Done()
+			fname := path.Base(rawURL)
+
+			resp, err := http.Get(rawURL)
+			if err != nil {
+				mu.Lock()
+				fmt.Printf("error downloading %s: %v\n", rawURL, err)
+				mu.Unlock()
+				return
+			}
+			defer resp.Body.Close()
+
+			file, err := os.Create(fname)
+			if err != nil {
+				mu.Lock()
+				fmt.Printf("error creating %s: %v\n", fname, err)
+				mu.Unlock()
+				return
+			}
+			defer file.Close()
+
+			if _, err := io.Copy(file, resp.Body); err != nil {
+				mu.Lock()
+				fmt.Printf("error writing %s: %v\n", fname, err)
+				mu.Unlock()
+				return
+			}
+
+			mu.Lock()
+			fmt.Printf("finished %s\n", fname)
+			mu.Unlock()
+		}(u)
+	}
+
+	wg.Wait()
+	fmt.Printf("\nDownload finished: %v\n", urls)
 	return nil
 }
