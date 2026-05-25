@@ -21,35 +21,34 @@ func main() {
 	var outputDir string
 	var rateLimit string
 	var background bool
+	var noProgress bool
 	var url string
 
-	for _, arg := range os.Args[1:] { // checking for flags
-		if strings.HasPrefix(arg, "-O=") {
+	for _, arg := range os.Args[1:] {
+		switch {
+		case strings.HasPrefix(arg, "-O="):
 			outputName = strings.TrimPrefix(arg, "-O=")
-		} else if strings.HasPrefix(arg, "-P=") {
+		case strings.HasPrefix(arg, "-P="):
 			outputDir = strings.TrimPrefix(arg, "-P=")
-		} else if strings.HasPrefix(arg, "--rate-limit=") {
+		case strings.HasPrefix(arg, "--rate-limit="):
 			rateLimit = strings.TrimPrefix(arg, "--rate-limit=")
-		} else if arg == "-B" {
+		case arg == "-B":
 			background = true
-		} else {
+		case arg == "--no-progress":
+			noProgress = true
+		default:
 			url = arg
 		}
 	}
 
-	if url == "" {
-		fmt.Println("Usage: wget <url>")
-		os.Exit(1)
-	}
-
 	if background {
-		// collect all args except -B to pass to the child process
 		args := []string{}
 		for _, arg := range os.Args[1:] {
 			if arg != "-B" {
 				args = append(args, arg)
 			}
 		}
+		args = append(args, "--no-progress")
 
 		logFile, err := os.Create("wget-log")
 		if err != nil {
@@ -69,34 +68,38 @@ func main() {
 		return
 	}
 
-	err := download(url, outputName, outputDir, rateLimit)
-	if err != nil {
+	if url == "" {
+		fmt.Println("Usage: wget <url>")
+		os.Exit(1)
+	}
+
+	if err := download(url, outputName, outputDir, rateLimit, !noProgress); err != nil {
 		fmt.Println("Error:", err)
 		os.Exit(1)
 	}
 }
 
-func download(url string, outputName string, outputDir string, rateLimit string) error {
-	fmt.Printf("Started at %s\n", time.Now().Format("2006-01-02 15:04:05"))
+func download(url, outputName, outputDir, rateLimit string, showProgress bool) error {
+	fmt.Printf("start at %s\n", time.Now().Format("2006-01-02 15:04:05"))
 
-	fmt.Print("Sending request, awaiting response.. ")
+	fmt.Print("sending request, awaiting response... ")
 	resp, err := http.Get(url)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 
-	fmt.Printf("Status, Code:%s\n", resp.Status)
+	fmt.Printf("status %s\n", resp.Status)
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Bad status: %s", resp.Status)
+		return fmt.Errorf("bad status: %s", resp.Status)
 	}
 
 	size := resp.ContentLength
 	if size < 0 {
-		fmt.Println("Content size: Unknown")
+		fmt.Println("content size: unknown")
 	} else {
-		fmt.Printf("Content size: %d [~%.2fMB]\n", size, float64(size)/1e6)
+		fmt.Printf("content size: %d [~%.2fMB]\n", size, float64(size)/1e6)
 	}
 
 	filename := path.Base(url)
@@ -104,7 +107,7 @@ func download(url string, outputName string, outputDir string, rateLimit string)
 		filename = outputName
 	}
 
-	savePath := filename
+	savePath := "./" + filename
 	if outputDir != "" {
 		dir := outputDir
 		if strings.HasPrefix(dir, "~") {
@@ -116,7 +119,7 @@ func download(url string, outputName string, outputDir string, rateLimit string)
 		}
 		savePath = strings.TrimRight(dir, "/\\") + "/" + filename
 	}
-	fmt.Printf("Saving file to: %s\n", savePath)
+	fmt.Printf("saving file to: %s\n", savePath)
 
 	file, err := os.Create(savePath)
 	if err != nil {
@@ -138,14 +141,18 @@ func download(url string, outputName string, outputDir string, rateLimit string)
 		reader = &rateLimitedReader{reader: resp.Body, rateLimit: rate, startTime: time.Now()}
 	}
 
-	stop := pw.StartProgress()
-	_, err = io.Copy(pw, reader)
-	stop()
+	if showProgress {
+		stop := pw.StartProgress()
+		_, err = io.Copy(pw, reader)
+		stop()
+	} else {
+		_, err = io.Copy(pw, reader)
+	}
 	if err != nil {
 		return err
 	}
 
 	fmt.Printf("Downloaded [%s]\n", url)
-	fmt.Printf("Finished at %s\n", time.Now().Format("2006-01-02 15:04:05"))
+	fmt.Printf("finished at %s\n", time.Now().Format("2006-01-02 15:04:05"))
 	return nil
 }
