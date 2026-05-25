@@ -24,6 +24,10 @@ func main() {
 	var rateLimit string
 	var background bool
 	var inputFile string
+	var mirror bool
+	var rejectExts []string
+	var excludePaths []string
+	var convertLinks bool
 	var noProgress bool
 	var url string
 
@@ -39,6 +43,14 @@ func main() {
 			background = true
 		case strings.HasPrefix(arg, "-i="):
 			inputFile = strings.TrimPrefix(arg, "-i=")
+		case arg == "--mirror":
+			mirror = true
+		case strings.HasPrefix(arg, "-R="):
+			rejectExts = strings.Split(strings.TrimPrefix(arg, "-R="), ",")
+		case strings.HasPrefix(arg, "-X="):
+			excludePaths = strings.Split(strings.TrimPrefix(arg, "-X="), ",")
+		case arg == "--convert-links":
+			convertLinks = true
 		case arg == "--no-progress":
 			noProgress = true
 		default:
@@ -84,6 +96,14 @@ func main() {
 	if url == "" {
 		fmt.Println("Usage: wget <url>")
 		os.Exit(1)
+	}
+
+	if mirror {
+		if err := mirrorSite(url, rejectExts, excludePaths, convertLinks); err != nil {
+			fmt.Println("Error:", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	if err := download(url, outputName, outputDir, rateLimit, !noProgress); err != nil {
@@ -183,7 +203,7 @@ func downloadFromFile(filename string) error {
 	for scanner.Scan() {
 		line := scanner.Text()
 		if first {
-			line = strings.TrimPrefix(line, "\xef\xbb\xbf")
+			line = strings.TrimPrefix(line, "\xef\xbb\xbf") // strip UTF-8 BOM
 			first = false
 		}
 		line = strings.TrimSpace(line)
