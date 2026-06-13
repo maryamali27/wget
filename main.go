@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -47,8 +48,12 @@ func main() {
 			mirror = true
 		case strings.HasPrefix(arg, "-R="):
 			rejectExts = strings.Split(strings.TrimPrefix(arg, "-R="), ",")
+		case strings.HasPrefix(arg, "--reject="):
+			rejectExts = strings.Split(strings.TrimPrefix(arg, "--reject="), ",")
 		case strings.HasPrefix(arg, "-X="):
 			excludePaths = strings.Split(strings.TrimPrefix(arg, "-X="), ",")
+		case strings.HasPrefix(arg, "--exclude="):
+			excludePaths = strings.Split(strings.TrimPrefix(arg, "--exclude="), ",")
 		case arg == "--convert-links":
 			convertLinks = true
 		case arg == "--no-progress":
@@ -73,7 +78,23 @@ func main() {
 			os.Exit(1)
 		}
 
-		cmd := exec.Command(os.Args[0], args...)
+		self, err := os.Executable()
+		if err != nil {
+			self = os.Args[0]
+		}
+		// On Windows, exec.Command rejects executables without a .exe extension even
+		// when given an absolute path. If the resolved path is not runnable, copy the
+		// binary to a sibling .exe file and use that for the subprocess.
+		if _, lookErr := exec.LookPath(self); lookErr != nil {
+			alt := self + ".exe"
+			if _, statErr := os.Stat(alt); os.IsNotExist(statErr) {
+				if data, readErr := os.ReadFile(self); readErr == nil {
+					_ = os.WriteFile(alt, data, 0755)
+				}
+			}
+			self = alt
+		}
+		cmd := exec.Command(self, args...)
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
 		if err := cmd.Start(); err != nil {
@@ -149,10 +170,19 @@ func download(url, outputName, outputDir, rateLimit string, showProgress bool) e
 				return err
 			}
 			dir = home + dir[1:]
+		} else if runtime.GOOS == "windows" && len(dir) >= 3 && dir[0] == '/' && ((dir[1] >= 'a' && dir[1] <= 'z') || (dir[1] >= 'A' && dir[1] <= 'Z')) && dir[2] == '/' {
+			// Convert MSYS2/Git Bash POSIX drive paths (/c/Users/...) to Windows paths (C:\Users\...)
+			dir = strings.ToUpper(string(dir[1])) + ":" + strings.ReplaceAll(dir[2:], "/", "\\")
 		}
 		savePath = strings.TrimRight(dir, "/\\") + "/" + filename
 	}
 	fmt.Printf("saving file to: %s\n", savePath)
+
+	if idx := strings.LastIndexAny(savePath, "/\\"); idx > 0 {
+		if err := os.MkdirAll(savePath[:idx], 0755); err != nil {
+			return err
+		}
+	}
 
 	file, err := os.Create(savePath)
 	if err != nil {

@@ -8,11 +8,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
 	"golang.org/x/net/html"
 )
+
+var cssURLRe = regexp.MustCompile(`url\(\s*['"]?([^'")]+)['"]?\s*\)`)
 
 type crawler struct {
 	base         *url.URL
@@ -117,9 +120,12 @@ func (c *crawler) crawl(rawURL string, wg *sync.WaitGroup) {
 	}
 
 	contentType := resp.Header.Get("Content-Type")
-	if strings.Contains(contentType, "text/html") {
+	switch {
+	case strings.Contains(contentType, "text/html"):
 		c.saveHTML(resp.Body, u, localPath, wg)
-	} else {
+	case strings.Contains(contentType, "text/css"):
+		c.saveCSS(resp.Body, u, localPath, wg)
+	default:
 		saveFile(resp.Body, localPath)
 	}
 }
@@ -162,6 +168,32 @@ func (c *crawler) saveHTML(body io.Reader, pageURL *url.URL, localPath string, w
 	}
 }
 
+func (c *crawler) saveCSS(body io.Reader, pageURL *url.URL, localPath string, wg *sync.WaitGroup) {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return
+	}
+
+	if err := os.WriteFile(localPath, data, 0644); err != nil {
+		return
+	}
+	fmt.Printf("saved: %s\n", localPath)
+
+	for _, match := range cssURLRe.FindAllSubmatch(data, -1) {
+		ref := strings.TrimSpace(string(match[1]))
+		if ref == "" || strings.HasPrefix(ref, "data:") {
+			continue
+		}
+		abs, err := pageURL.Parse(ref)
+		if err != nil || abs.Host != c.base.Host {
+			continue
+		}
+		abs.Fragment = ""
+		wg.Add(1)
+		go c.crawl(abs.String(), wg)
+	}
+}
+
 func saveFile(body io.Reader, localPath string) {
 	f, err := os.Create(localPath)
 	if err != nil {
@@ -198,7 +230,7 @@ func extractLinks(doc *html.Node, pageURL, base *url.URL) []string {
 				if (tag == "a" || tag == "link") && a.Key == "href" {
 					links = append(links, a.Val)
 				}
-				if (tag == "img" || tag == "script") && a.Key == "src" {
+				if tag == "img" && a.Key == "src" {
 					links = append(links, a.Val)
 				}
 			}

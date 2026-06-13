@@ -1,32 +1,161 @@
-# wget project
+# wget
 
-## Person A — core downloader
+A Go implementation of the GNU `wget` utility that supports file downloading, background mode, rate limiting, concurrent multi-file downloads, and full website mirroring.
 
-1. set up the project: `go mod init wget`, create `main.go`
-2. make a basic download work — send a GET request to a URL and save the file
-3. add the output format:
-   - print start time (`start at yyyy-mm-dd hh:mm:ss`)
-   - print the response status (`sending request, awaiting response... status 200 OK`)
-   - print the file size in bytes and MB
-   - print where the file is being saved (`saving file to: ./filename`)
-   - print finish time
-4. add a progress bar that shows bytes downloaded, percentage, speed, and time left
-5. add the `-O` flag to save the file under a different name
-6. add the `-P` flag to save the file to a specific directory
-7. add the `--rate-limit` flag to cap download speed (handle `k` and `M` suffixes)
-8. add the `-B` flag to run the download in the background and write all output to `wget-log`
+## Build
+
+```sh
+go build -o wget .
+```
+
+## Usage
+
+```sh
+./wget [flags] <url>
+```
 
 ---
 
-## Person B — multi-download and mirror
+## Basic Download
 
-1. add the `-i` flag — read a file of URLs and download all of them at the same time using goroutines
-2. add the `--mirror` flag:
-   - download the HTML of the given URL
-   - parse it and find all links in `<a href>`, `<img src>`, and `<link href>` tags
-   - download each linked file and repeat recursively for pages on the same domain
-   - save everything into a folder named after the domain (e.g. `www.example.com/`)
-   - keep track of visited URLs so you don't loop forever
-3. add the `-R` flag (used with `--mirror`) — skip files with certain extensions (e.g. `-R=jpg,gif`)
-4. add the `-X` flag (used with `--mirror`) — skip certain paths (e.g. `-X=/js,/assets`)
-5. add the `--convert-links` flag (used with `--mirror`) — rewrite links in downloaded HTML files to point to local files instead of remote URLs
+Downloads a file and saves it using the filename from the URL.
+
+```sh
+./wget https://pbs.twimg.com/media/EMtmPFLWkAA8CIS.jpg
+```
+
+Output:
+
+```
+start at 2026-06-14 00:36:55
+sending request, awaiting response... status 200 OK
+content size: 56370 [~0.06MB]
+saving file to: ./EMtmPFLWkAA8CIS.jpg
+ 55.05 KiB / 55.05 KiB [==================================================] 100.00% 1.24 MiB/s 0s
+Downloaded [https://pbs.twimg.com/media/EMtmPFLWkAA8CIS.jpg]
+finished at 2026-06-14 00:36:56
+```
+
+---
+
+## Flags
+
+### `-O=<name>` — Save under a different filename
+
+```sh
+./wget -O=meme.jpg https://pbs.twimg.com/media/EMtmPFLWkAA8CIS.jpg
+```
+
+### `-P=<dir>` — Save to a specific directory
+
+The directory is created automatically if it does not exist.
+
+```sh
+./wget -P=~/Downloads/ -O=meme.jpg https://pbs.twimg.com/media/EMtmPFLWkAA8CIS.jpg
+```
+
+### `--rate-limit=<speed>` — Cap the download speed
+
+Accepts `k` (kilobytes/s) and `M` (megabytes/s) suffixes.
+
+```sh
+./wget --rate-limit=400k https://assets.01-edu.org/wgetDataSamples/20MB.zip
+./wget --rate-limit=2M   https://assets.01-edu.org/wgetDataSamples/20MB.zip
+```
+
+### `-B` — Run in background
+
+Starts the download in the background and writes all output to `wget-log`. The terminal only prints one line and returns immediately.
+
+```sh
+./wget -B https://assets.01-edu.org/wgetDataSamples/20MB.zip
+# Output will be written to "wget-log".
+```
+
+Check progress:
+
+```sh
+cat wget-log
+```
+
+```
+start at 2026-06-14 00:26:09
+sending request, awaiting response... status 200 OK
+content size: 20900490 [~20.90MB]
+saving file to: ./20MB.zip
+Downloaded [https://assets.01-edu.org/wgetDataSamples/20MB.zip]
+finished at 2026-06-14 00:26:12
+```
+
+### `-i=<file>` — Download multiple URLs concurrently
+
+All URLs in the file are downloaded at the same time.
+
+```sh
+cat downloads.txt
+# https://assets.01-edu.org/wgetDataSamples/Image_20MB.zip
+# https://assets.01-edu.org/wgetDataSamples/20MB.zip
+# https://assets.01-edu.org/wgetDataSamples/Image_10MB.zip
+
+./wget -i=downloads.txt
+```
+
+Output:
+
+```
+content size: [21312428, 20900490, 10484414]
+finished Image_10MB.zip
+finished 20MB.zip
+finished Image_20MB.zip
+
+Download finished: [https://... https://... https://...]
+```
+
+---
+
+## Website Mirroring
+
+### `--mirror` — Download an entire website
+
+Crawls and saves the full site into a folder named after the domain. Follows `<a href>`, `<link href>`, `<img src>`, and CSS `url()` references recursively, staying within the same domain.
+
+```sh
+./wget --mirror https://trypap.com/
+```
+
+Result:
+
+```
+trypap.com/
+├── css/
+│   └── style.css
+├── img/
+│   └── help.png
+└── index.html
+```
+
+### `--reject=<ext,...>` / `-R=<ext,...>` — Skip file types
+
+```sh
+./wget --mirror --reject=gif https://oct82.com/
+```
+
+### `--exclude=<path,...>` / `-X=<path,...>` — Skip URL paths
+
+```sh
+./wget --mirror -X=/img https://trypap.com/
+```
+
+### `--convert-links` — Rewrite links for offline viewing
+
+Converts all same-domain `href` and `src` attributes in downloaded HTML to relative paths so the site works without an internet connection.
+
+```sh
+./wget --mirror --convert-links http://corndog.io/
+```
+
+### Combining flags
+
+```sh
+./wget --mirror --convert-links --reject=gif -X=/assets https://example.com/
+```
